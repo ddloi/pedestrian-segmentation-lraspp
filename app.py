@@ -25,15 +25,26 @@ from urllib.parse import unquote, urlparse
 import numpy as np
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from segmentation_pipeline import (
+    IMG_SIZE,
+    MAX_SIDE,
+    MEAN,
+    STD,
+    THRESHOLD,
+    compute_fg_iou,
+    limit_image_side,
+    preprocess,
+    prob_to_mask,
+    prob_to_uint8,
+    resize_prob,
+    run_onnx,
+    to_rgb,
+)
+
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 ONNX_PATH = ROOT / "lraspp_mobilenetv3_pennfudan.onnx"
 DATA = ROOT / "data" / "PennFudanPed"
-IMG_SIZE = 384
-THRESHOLD = 0.5
-MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
-STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
-MAX_SIDE = 1280                     # ảnh lớn hơn được thu nhỏ trước khi suy luận và hiển thị
 MAX_BODY = 21 * 1024 * 1024         # ảnh tối đa 15 MB, sau khi mã hóa base64 còn lớn hơn khoảng 4/3
 STATIC = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml",
           ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp", ".woff2": "font/woff2",
@@ -93,40 +104,25 @@ SESSION = None
 _infer_lock = threading.Lock()      # chạy lần lượt để thời gian đo không bị các yêu cầu khác làm nhiễu
 
 
-def preprocess(img):
-    """Resize về 384x384, chuẩn hóa theo ImageNet, trả về mảng NCHW float32."""
-    x = np.asarray(img.resize((IMG_SIZE, IMG_SIZE), Image.BILINEAR), dtype=np.float32) / 255.0
-    return ((x - MEAN) / STD).transpose(2, 0, 1)[None]
-
-
 def predict(x):
     """Trả về (bản đồ xác suất 384x384, thời gian suy luận ms)."""
     with _infer_lock:
         t0 = time.perf_counter()
-        prob = SESSION.run(None, {"input": x})[0][0, 0]
+        prob = run_onnx(SESSION, x)
         return prob, (time.perf_counter() - t0) * 1000
 
 
 def eval_iou(sid):
     """IoU lớp người theo giao thức đánh giá của notebook: ảnh và nhãn ở 384 × 384, ngưỡng 0,5."""
-    img = to_rgb(Image.open(DATA / "PNGImages" / f"{sid}.png"))
-    gt = np.asarray(Image.open(DATA / "PedMasks" / f"{sid}_mask.png").resize((IMG_SIZE, IMG_SIZE), Image.NEAREST)) > 0
-    pred = predict(preprocess(img))[0] > THRESHOLD
-    return float((pred & gt).sum() / max((pred | gt).sum(), 1))
+    with Image.open(DATA / "PNGImages" / f"{sid}.png") as im:
+        img = to_rgb(im)
+    with Image.open(DATA / "PedMasks" / f"{sid}_mask.png") as mask_im:
+        gt = np.asarray(mask_im.resize((IMG_SIZE, IMG_SIZE), Image.NEAREST)) > 0
+    pred = prob_to_mask(predict(preprocess(img))[0], THRESHOLD)
+    return compute_fg_iou(pred, gt)
 
 
 # ----------------------------------------------------------------------------- ảnh
-def to_rgb(img):
-    """Xoay theo EXIF và ghép ảnh có nền trong suốt lên nền trắng."""
-    img = ImageOps.exif_transpose(img)
-    if img.mode in ("RGBA", "LA", "PA") or (img.mode == "P" and "transparency" in img.info):
-        rgba = img.convert("RGBA")
-        bg = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
-        bg.alpha_composite(rgba)
-        return bg.convert("RGB")
-    return img.convert("RGB")
-
-
 def data_url(img, fmt):
     buf = io.BytesIO()
     if fmt == "JPEG":
@@ -142,7 +138,8 @@ def sample_path(sid):
 
 @functools.lru_cache(maxsize=64)
 def thumbnail(sid):
-    img = ImageOps.fit(to_rgb(Image.open(sample_path(sid))), (240, 180))     # cắt cho kín khung 4:3
+    with Image.open(sample_path(sid)) as im:
+        img = ImageOps.fit(to_rgb(im), (240, 180))     # cắt cho kín khung 4:3
     buf = io.BytesIO()
     img.save(buf, "JPEG", quality=85)
     return buf.getvalue()
@@ -150,8 +147,8 @@ def thumbnail(sid):
 
 def samples():
     """Ảnh mẫu là 25 ảnh tập test Penn-Fudan, kèm IoU từng ảnh ở 384 × 384."""
-    hint = None if TEST else ("Chưa có dữ liệu Penn-Fudan trong thư mục data/. Hãy giải nén PennFudanPed.zip "
-                              "vào data/PennFudanPed (notebook tự tải tệp này khi chạy).")
+    hint = None if TEST else ("Chưa có dữ liệu Penn-Fudan trong thư mục data/. Hãy chạy "
+                              "`python scripts/download_pennfudan.py` hoặc giải nén PennFudanPed.zip vào data/PennFudanPed.")
     return {"hint": hint, "items": [{"id": n, "label": n, "iou": EVAL_IOU.get(n)} for n in TEST]}
 
 
@@ -165,24 +162,26 @@ def analyze(req):
         path = sample_path(sid)
         if path is None:
             raise UserError("Không có ảnh mẫu này.")
-        img, name = to_rgb(Image.open(path)), sid
+        with Image.open(path) as im:
+            img, name = to_rgb(im), sid
     else:
         raw = str(req.get("image", ""))
-        img = to_rgb(Image.open(io.BytesIO(base64.b64decode(raw.split(",", 1)[-1]))))
+        with Image.open(io.BytesIO(base64.b64decode(raw.split(",", 1)[-1]))) as im:
+            img = to_rgb(im)
         name = str(req.get("name") or "Ảnh tải lên")[:80]
-    if max(img.size) > MAX_SIDE:
-        img.thumbnail((MAX_SIDE, MAX_SIDE), Image.LANCZOS)
+    img = limit_image_side(img, MAX_SIDE)
     x = preprocess(img)
     t1 = time.perf_counter()
     prob_small, infer_ms = predict(x)
     t2 = time.perf_counter()
-    prob = np.asarray(Image.fromarray(prob_small).resize(img.size, Image.BILINEAR))     # về kích thước ảnh
+    prob = resize_prob(prob_small, img.size)     # về kích thước ảnh
     res = {"name": name, "sample": sid, "width": img.width, "height": img.height,
            "image": data_url(img, "JPEG"),
-           "prob": data_url(Image.fromarray(np.clip(prob * 255 + 0.5, 0, 255).astype(np.uint8)), "PNG"),
+           "prob": data_url(Image.fromarray(prob_to_uint8(prob)), "PNG"),
            "gt": None, "iou_eval": EVAL_IOU.get(sid) if sid else None}
     if sid in TEST:      # nhãn gốc: mỗi người một mã màu, gộp lại thành mặt nạ nhị phân
-        gt = np.asarray(Image.open(DATA / "PedMasks" / f"{sid}_mask.png")) > 0
+        with Image.open(DATA / "PedMasks" / f"{sid}_mask.png") as mask_im:
+            gt = np.asarray(mask_im) > 0
         res["gt"] = data_url(Image.fromarray((gt * 255).astype(np.uint8)).resize(img.size, Image.NEAREST), "PNG")
     t3 = time.perf_counter()
     res.update(pre_ms=(t1 - t0) * 1000, infer_ms=infer_ms, post_ms=(t3 - t2) * 1000, server_ms=(t3 - t0) * 1000)
