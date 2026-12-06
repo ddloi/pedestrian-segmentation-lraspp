@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="vi">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Phân đoạn người đi bộ · LR-ASPP</title>
+  <meta name="description"
+    content="Demo phân đoạn ngữ nghĩa người đi bộ bằng MobileNetV3-Large và LR-ASPP, huấn luyện trên tập Penn-Fudan.">
+  <meta name="theme-color" content="#efefeb">
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="preload" href="assets/fonts/saira-latin-wdth-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/be-vietnam-pro-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+  <script>document.documentElement.classList.add("js")</script>
+</head>
+
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <symbol id="i-home" viewBox="0 0 24 24">
+      <path d="M3.5 11 12 4l8.5 7" />
+      <path d="M6 9.5V20h12V9.5" />
+      <path d="M10 20v-5.5h4V20" />
+    </symbol>
+    <symbol id="i-scan" viewBox="0 0 24 24">
+      <path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" />
+      <path d="M4 12h16" />
+    </symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24">
+      <path d="m12 3.5 8.5 4.5-8.5 4.5L3.5 8 12 3.5Z" />
+      <path d="m3.5 12 8.5 4.5 8.5-4.5" />
+      <path d="m3.5 16 8.5 4.5 8.5-4.5" />
+    </symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24">
+      <path d="M12 15.5V4" />
+      <path d="m7 9 5-5 5 5" />
+      <path d="M4 15v5h16v-5" />
+    </symbol>
+    <symbol id="i-download" viewBox="0 0 24 24">
+      <path d="M12 4v11.5" />
+      <path d="m7 10.5 5 5 5-5" />
+      <path d="M4 15v5h16v-5" />
+    </symbol>
+    <symbol id="i-down" viewBox="0 0 24 24">
+      <path d="M12 4.5v15" />
+      <path d="m6 13.5 6 6 6-6" />
+    </symbol>
+    <symbol id="i-left" viewBox="0 0 24 24">
+      <path d="m14.5 6-6 6 6 6" />
+    </symbol>
+    <symbol id="i-right" viewBox="0 0 24 24">
+      <path d="m9.5 6 6 6-6 6" />
+    </symbol>
+    <symbol id="i-image" viewBox="0 0 24 24">
+      <path d="M3.5 5h17v14h-17z" />
+      <path d="m3.5 16 5-5 4 4 3-3 5 5" />
+      <path d="M15 8.5h1.5" />
+    </symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24">
+      <path d="M12 3.5 21 20H3l9-16.5Z" />
+      <path d="M12 9.5v5M12 16.8v.4" />
+    </symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24">
+      <path d="M12 6v12M6 12h12" />
+    </symbol>
+  </svg>
+  <a class="skip" href="#phan-tich">Bỏ qua, đến phần phân tích ảnh</a>
+
+  <nav class="rail" aria-label="Điều hướng">
+    <a class="rail-mark" href="#gioi-thieu"><img src="assets/mark.svg" alt="Về đầu trang" width="40" height="40"></a>
+    <ul class="rail-links">
+      <li><a href="#gioi-thieu" data-spy="gioi-thieu"><span class="rail-ico"><svg class="ico">
+              <use href="#i-home" />
+            </svg></span>Giới thiệu</a></li>
+      <li><a href="#phan-tich" data-spy="phan-tich"><span class="rail-ico"><svg class="ico">
+              <use href="#i-scan" />
+            </svg></span>Phân tích</a></li>
+      <li><a href="#mo-hinh" data-spy="mo-hinh"><span class="rail-ico"><svg class="ico">
+              <use href="#i-layers" />
+            </svg></span>Mô hình</a></li>
+    </ul>
+    <button class="rail-upload" type="button" data-upload>
+      <span class="rail-upload-ico"><svg class="ico">
+          <use href="#i-upload" />
+        </svg></span>
+      <span class="rail-upload-text">Tải ảnh lên</span>
+    </button>
+  </nav>
+
+  <header class="topbar">
+    <a class="topbar-brand" href="#gioi-thieu"><img src="assets/mark.svg" alt="" width="32" height="32"><span>Phân đoạn
+        người đi bộ</span></a>
+    <button class="icon-btn" type="button" data-upload aria-label="Tải ảnh lên"><svg class="ico">
+        <use href="#i-upload" />
+      </svg></button>
+  </header>
+
+  <main>
+    <section class="hero" id="gioi-thieu" aria-labelledby="hero-title">
+      <p class="hero-word" aria-hidden="true">//&#8202;LR-ASPP</p>
+      <div class="hero-copy">
+        <h1 id="hero-title">Phân đoạn <span class="nb">người đi bộ</span></h1>
+        <p class="lead">Mô hình <span class="nb">MobileNetV3-Large</span> kết hợp đầu <span class="nb">LR-ASPP</span> tô
+          màu từng điểm ảnh thuộc về người đi bộ, đủ nhẹ để chạy trên CPU của một máy tính thông thường.</p>
+        <p class="hero-school">Báo cáo kết thúc học phần Học sâu, Khoa Công nghệ Thông tin, Trường Đại học Ngoại ngữ –
+          Tin học TP. Hồ Chí Minh.</p>
+        <dl class="spec">
+          <div>
+            <dt>Tham số</dt>
+            <dd>{{params}} triệu</dd>
+          </div>
+          <div>
+            <dt>mIoU tập test (TB 3 lần)</dt>
+            <dd>{{miou}}%</dd>
+          </div>
+          <div>
+            <dt>ONNX Runtime</dt>
+            <dd>{{ort_ms}} ms/ảnh</dd>
+          </div>
+        </dl>
+        <div class="cta">
+          <a class="btn btn-primary" href="#phan-tich">Bắt đầu phân tích<span class="btn-chip"><svg class="ico">
+                <use href="#i-down" />
+              </svg></span></a>
+          <button class="btn btn-dark" type="button" data-upload><svg class="ico">
+              <use href="#i-upload" />
+            </svg>Tải ảnh của bạn</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="bench" id="phan-tich" aria-labelledby="bench-title">
+      <header class="band">
+        <h2 id="bench-title">Phân tích ảnh</h2>
+        <p>Chọn ảnh mẫu hoặc tải ảnh của bạn lên. Mô hình chạy bằng ONNX Runtime trên máy chủ; ngưỡng, màu và độ đậm đổi
+          ngay trên trình duyệt mà không phải chạy lại mô hình.</p>
+      </header>
+
+      <div class="bench-grid">
+        <div class="stage-col">
+          <div class="stage-bar">
+            <fieldset class="seg" id="views">
+              <legend class="sr-only">Chế độ xem</legend>
+              <label><input type="radio" name="view" value="split" checked><span>Song song</span></label>
+              <label><input type="radio" name="view" value="overlay"><span>Lớp phủ</span></label>
+              <label><input type="radio" name="view" value="prob"><span>Xác suất</span></label>
+              <label title="Chỉ có với ảnh tập test vì cần nhãn gốc"><input type="radio" name="view" value="err"
+                  disabled><span>So với nhãn</span></label>
+            </fieldset>
+            <p class="source" id="source" aria-live="polite">Đang chuẩn bị…</p>
+            <button class="icon-btn" type="button" id="download" aria-label="Tải ảnh kết quả về máy"
+              title="Tải ảnh kết quả về máy" disabled><svg class="ico">
+                <use href="#i-download" />
+              </svg></button>
+          </div>
+
+          <div class="stage" id="stage" data-view="split" aria-busy="true">
+            <figure class="pane pane-src">
+              <figcaption class="tag">Ảnh gốc</figcaption><canvas id="cv-src" width="4" height="3" role="img"
+                aria-label="Ảnh gốc"></canvas>
+            </figure>
+            <figure class="pane pane-out">
+              <figcaption class="tag" id="out-tag">Kết quả</figcaption><canvas id="cv-out" width="4" height="3"
+                role="img" aria-label="Ảnh kết quả phân đoạn"></canvas>
+            </figure>
+            <span class="scan" aria-hidden="true"></span>
+            <div class="stage-msg" id="stage-msg" role="alert" hidden></div>
+          </div>
+
+          <div class="legend" id="legend" aria-live="polite"></div>
+
+          <dl class="stats">
+            <div>
+              <dt>Suy luận</dt>
+              <dd><b id="s-infer">—</b> ms</dd>
+            </div>
+            <div>
+              <dt>Tốc độ</dt>
+              <dd><b id="s-fps">—</b> FPS</dd>
+            </div>
+            <div>
+              <dt>Diện tích người</dt>
+              <dd><b id="s-cov">—</b>%</dd>
+            </div>
+            <div>
+              <dt>IoU so với nhãn</dt>
+              <dd><b id="s-iou">—</b></dd>
+            </div>
+            <div>
+              <dt>Tổng thời gian</dt>
+              <dd><b id="s-total">—</b> ms</dd>
+            </div>
+          </dl>
+          <p class="stats-note">Suy luận chỉ tính thời gian chạy mô hình trên máy chủ; FPS suy ra từ con số này. Tổng
+            thời gian tính từ lúc gửi ảnh đến khi vẽ xong kết quả. IoU chỉ có với ảnh tập test vì cần nhãn gốc; con số
+            này tính ở kích thước ảnh gốc nên có thể lệch nhẹ so với IoU khi đánh giá ở 384 × 384.</p>
+          <section class="group controls" aria-labelledby="g-ctrl">
+            <h3 class="group-title" id="g-ctrl">Suy luận và hiển thị</h3>
+            <div class="controls-grid">
+              <div class="field">
+                <div class="field-head"><span class="field-label">Mô hình</span><output>ONNX Runtime · CPU</output>
+                </div>
+                <p class="hint">Tệp lraspp_mobilenetv3_pennfudan.onnx (opset 17, {{onnx_mb}} MB): ảnh được đưa về 384 ×
+                  384, chuẩn hóa theo ImageNet, mô hình trả về xác suất người đi bộ của từng điểm ảnh. Mô hình đang chạy
+                  là lần huấn luyện seed 42, mIoU {{deployed_miou}}% trên tập test.</p>
+              </div>
+              <div class="field">
+                <div class="field-head"><label for="thr">Ngưỡng xác suất</label><output id="thr-out"
+                    for="thr">0,50</output></div>
+                <input type="range" id="thr" min="0" max="1" step="0.05" value="0.5">
+              </div>
+              <fieldset class="field">
+                <legend>Màu lớp phủ</legend>
+                <div class="swatches">
+                  <label class="sw" style="--c:#ffe500"><input type="radio" name="color" value="#ffe500" checked><span
+                      class="sr-only">Vàng</span></label>
+                  <label class="sw" style="--c:#ff7d1a"><input type="radio" name="color" value="#ff7d1a"><span
+                      class="sr-only">Cam</span></label>
+                  <label class="sw" style="--c:#06a2a2"><input type="radio" name="color" value="#06a2a2"><span
+                      class="sr-only">Xanh ngọc</span></label>
+                  <label class="sw" style="--c:#e5322d"><input type="radio" name="color" value="#e5322d"><span
+                      class="sr-only">Đỏ</span></label>
+                  <label class="sw" style="--c:#13cf70"><input type="radio" name="color" value="#13cf70"><span
+                      class="sr-only">Xanh lá</span></label>
+                  <label class="sw" style="--c:#8a5cf6"><input type="radio" name="color" value="#8a5cf6"><span
+                      class="sr-only">Tím</span></label>
+                  <label class="sw sw-custom" id="sw-custom" style="--c:#ffffff"><input type="color" id="color-custom"
+                      value="#2f6fde"><svg class="ico" aria-hidden="true">
+                      <use href="#i-plus" />
+                    </svg><span class="sr-only">Chọn màu khác</span></label>
+                </div>
+              </fieldset>
+              <div class="field">
+                <div class="field-head"><label for="alpha">Độ đậm lớp phủ</label><output id="alpha-out"
+                    for="alpha">50%</output></div>
+                <input type="range" id="alpha" min="0" max="1" step="0.05" value="0.5">
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <aside class="dock" aria-label="Chọn ảnh">
+          <section class="group" aria-labelledby="g-input">
+            <h3 class="group-title" id="g-input">Ảnh đầu vào</h3>
+            <label class="drop" id="drop">
+              <input type="file" id="file" class="sr-only" accept="image/png,image/jpeg,image/webp">
+              <svg class="ico">
+                <use href="#i-image" />
+              </svg>
+              <span class="drop-main">Kéo thả ảnh vào đây hoặc bấm để chọn</span>
+              <span class="drop-sub">JPG, PNG, WebP · tối đa 15 MB · dán bằng Ctrl+V</span>
+            </label>
+            <h4 class="gallery-title">Ảnh mẫu tập test Penn-Fudan</h4>
+            <div class="gallery" id="gallery"></div>
+            <p class="gallery-note" id="gallery-note"></p>
+            <div class="pager" id="pager" hidden>
+              <button type="button" class="pager-btn" data-dir="-1" aria-label="Trang trước"><svg class="ico">
+                  <use href="#i-left" />
+                </svg></button>
+              <span class="pager-num" id="pager-num" aria-live="polite"></span>
+              <span class="pager-ticks" id="pager-ticks" aria-hidden="true"></span>
+              <button type="button" class="pager-btn" data-dir="1" aria-label="Trang sau"><svg class="ico">
+                  <use href="#i-right" />
+                </svg></button>
+            </div>
+          </section>
+
+        </aside>
+      </div>
+    </section>
+
+    <section class="brief" id="mo-hinh" aria-labelledby="brief-title">
+      <div class="side-tab" aria-hidden="true"><span>Mô hình</span></div>
+      <div class="brief-inner">
+        <header class="brief-head">
+          <h2 id="brief-title">Nhẹ hơn {{fcn_params_x}} lần, chỉ kém {{fcn_gap}} điểm mIoU</h2>
+          <p>Đó là so với FCN-ResNet50 trên cùng 25 ảnh tập test (ảnh 384 × 384, {{cpu}}). Còn so với DeepLabV3 dùng
+            chung mạng xương sống, LR-ASPP cho độ chính xác tương đương nhưng ít hơn {{dl_params_x}} lần tham số,
+            {{dl_flops_x}} lần phép tính và nhanh hơn {{dl_speed_x}} lần.</p>
+        </header>
+
+        <div class="table-wrap" role="region" aria-labelledby="models-cap" tabindex="0">
+          <table class="models" id="models">
+            <caption id="models-cap">Kết quả trên tập test Penn-Fudan (mIoU, Dice: trung bình 3 lần huấn luyện; độ trễ:
+              {{cpu}})</caption>
+            <thead>
+              <tr>
+                <th scope="col">Mô hình</th>
+                <th scope="col">mIoU (%)</th>
+                <th scope="col">Dice (%)</th>
+                <th scope="col">Tham số (triệu)</th>
+                <th scope="col">GFLOPs</th>
+                <th scope="col">CPU (ms/ảnh)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {{rows}}
+            </tbody>
+          </table>
+        </div>
+
+        <section class="runtime" aria-labelledby="rt-title">
+          <div>
+            <h3 id="rt-title">Cùng mô hình, đổi sang ONNX Runtime</h3>
+            <p>Nhanh gấp {{ort_speedup}} lần trên {{cpu}}, mặt nạ dự đoán trùng khớp {{agree}}% với bản PyTorch. Vì vậy
+              ứng dụng chỉ dùng ONNX Runtime.</p>
+          </div>
+          <ul class="rt-bars" id="rt-bars">
+            <li><span class="rt-name">PyTorch</span><span class="rt-track"><span class="rt-fill"
+                  style="--w:100%"></span></span><span class="rt-val">{{torch_ms}} ms</span></li>
+            <li class="is-pick"><span class="rt-name">ONNX Runtime</span><span class="rt-track"><span class="rt-fill"
+                  style="--w:{{ort_bar}}"></span></span><span class="rt-val">{{ort_ms}} ms</span></li>
+          </ul>
+        </section>
+
+        <section class="flow" aria-labelledby="flow-title">
+          <h3 id="flow-title">Một ảnh đi qua mô hình</h3>
+          <ol class="flow-list">
+            <li class="node">
+              <h4>Ảnh đầu vào</h4>
+              <p class="meta">3 × 384 × 384</p>
+              <p>Ảnh được đưa về 384 × 384 và chuẩn hóa theo thống kê của ImageNet.</p>
+            </li>
+            <li class="node">
+              <h4>MobileNetV3-Large</h4>
+              <p class="meta">2,97 triệu tham số</p>
+              <p>Các khối bneck có SE và h-swish, tiền huấn luyện trên ImageNet, trả về hai nhánh:</p>
+              <ul class="ports">
+                <li><b>1/8</b> 40 kênh · 48 × 48</li>
+                <li><b>1/16</b> 960 kênh · 24 × 24</li>
+              </ul>
+            </li>
+            <li class="node">
+              <h4>Đầu LR-ASPP</h4>
+              <p class="meta">0,25 triệu tham số</p>
+              <p>Nhánh 1/16 qua tích chập 1 × 1 còn 128 kênh, nhân với cổng chú ý toàn cục, phóng lên 1/8 rồi cộng với
+                nhánh chi tiết.</p>
+            </li>
+            <li class="node">
+              <h4>Mặt nạ người đi bộ</h4>
+              <p class="meta">1 × 384 × 384</p>
+              <p>Sigmoid cho xác suất từng điểm ảnh; điểm ảnh vượt ngưỡng 0,5 được xem là người.</p>
+            </li>
+          </ol>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="reg" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div class="foot-grid">
+      <div>
+        <p class="foot-title">Phân đoạn ngữ nghĩa người đi bộ gọn nhẹ với MobileNetV3 và LR-ASPP</p>
+        <p>Báo cáo kết thúc học phần Học sâu<br>Khoa Công nghệ Thông tin, Trường Đại học Ngoại ngữ – Tin học TP. Hồ Chí
+          Minh</p>
+      </div>
+      <div>
+        <h2 class="foot-h">Nguồn</h2>
+        <ul class="foot-list">
+          <li>Dữ liệu: Penn-Fudan Database for Pedestrian Detection and Segmentation (L. Wang, J. Shi, G. Song, I. Shen,
+            2007).</li>
+          <li>Ảnh trang trí: nhân vật Si của Arknights: Endfield © Hypergryph / Gryphline, lấy từ trang chính thức của
+            trò chơi; chỉ dùng cho mục đích học tập, phi thương mại, không tham gia huấn luyện hay đánh giá mô hình.
+          </li>
+          <li>Font Saira và Be Vietnam Pro, giấy phép SIL Open Font License 1.1.</li>
+        </ul>
+      </div>
+      <div>
+        <h2 class="foot-h">Chạy ứng dụng</h2>
+        <p><code>.venv/bin/python app.py</code></p>
+        <p>Mô hình: <code>lraspp_mobilenetv3_pennfudan.onnx</code> (ONNX Runtime)</p>
+      </div>
+    </div>
+  </footer>
+  <script src="app.js" defer></script>
+</body>
+
+</html>

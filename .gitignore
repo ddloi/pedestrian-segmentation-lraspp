@@ -1,0 +1,20 @@
+# Môi trường và bộ nhớ đệm
+.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Dữ liệu, trọng số tiền huấn luyện và thư mục làm việc của notebook: notebook tự tải và tự tạo lại khi chạy
+data/
+weights/
+outputs/
+
+# Bài nộp: bản sao tập Penn-Fudan chỉ dùng để chấm bài, không đăng công khai
+Reports Deep Learning/1.ChuongTrinh/Data/
+
+# Không đưa lên GitHub: báo cáo, slide, bản nén, mẫu đồ án
+*.docx
+*.pptx
+*.zip
+Báo cáo đồ án môn Học Sâu/
+Mẫu đồ án deep learning/

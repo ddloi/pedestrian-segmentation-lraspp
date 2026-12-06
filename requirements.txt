@@ -1,0 +1,8 @@
+# Ứng dụng web demo (app.py) chỉ cần ba thư viện này:
+numpy
+pillow
+onnxruntime>=1.20
+
+# Notebook thực nghiệm được chạy trên Modal (Python 3.12, PyTorch 2.8.0 + CUDA 12.9, torchvision 0.23.0);
+# ô đầu tiên của notebook tự cài onnx, onnxruntime và thop. Muốn chạy notebook trên máy cục bộ thì cài thêm:
+#   pip install torch torchvision onnx thop pandas matplotlib jupyter
