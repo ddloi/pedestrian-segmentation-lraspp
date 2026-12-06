@@ -266,7 +266,9 @@
   /* ------------------------------------------------------------------ tải ảnh lên */
   function pickFile(file, scroll) {
     if (!file) return;
-    if (!/^image\/(png|jpeg|webp)$/.test(file.type)) return showError("Tệp này không phải ảnh JPG, PNG hoặc WebP.", null);
+    const typeOK = /^image\/(png|jpeg|webp)$/.test(file.type) || (!file.type && /\.(jpe?g|png|webp)$/i.test(file.name));
+    if (!typeOK) return showError("Tệp này không phải ảnh JPG, PNG hoặc WebP.", null);
+    if (file.size === 0) return showError("Tệp ảnh trống.", null);
     if (file.size > MAX_FILE) return showError("Ảnh quá lớn. Hãy chọn ảnh dưới 15 MB.", null);
     const reader = new FileReader();
     reader.onload = () => analyze({ kind: "file", name: file.name, dataUrl: reader.result });

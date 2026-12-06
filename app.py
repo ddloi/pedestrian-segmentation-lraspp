@@ -1,15 +1,19 @@
 """Ứng dụng web demo: phân đoạn người đi bộ bằng LR-ASPP + MobileNetV3-Large, chạy bằng ONNX Runtime.
 
-Chạy:  .venv/bin/python app.py              (tự mở trình duyệt tại http://127.0.0.1:8000)
-       .venv/bin/python app.py --port 8080 --no-browser
+Chạy:
+  Windows:     .venv\\Scripts\\python app.py
+  Linux/macOS: .venv/bin/python app.py
+  Tùy chọn:    --port 8080 --no-browser
 Máy chủ dùng thư viện chuẩn của Python cùng numpy, Pillow và onnxruntime; giao diện HTML/CSS/JS thuần nằm trong web/.
 Ngưỡng, màu và độ đậm lớp phủ được áp dụng ngay trên trình duyệt, máy chủ chỉ chạy mô hình.
 """
 import argparse
 import base64
+import binascii
 import functools
 import io
 import json
+import os
 import sys
 import threading
 import time
@@ -42,10 +46,15 @@ from segmentation_pipeline import (
 )
 
 ROOT = Path(__file__).resolve().parent
-WEB = ROOT / "web"
+WEB = (ROOT / "web").resolve()
 ONNX_PATH = ROOT / "lraspp_mobilenetv3_pennfudan.onnx"
 DATA = ROOT / "data" / "PennFudanPed"
-MAX_BODY = 21 * 1024 * 1024         # ảnh tối đa 15 MB, sau khi mã hóa base64 còn lớn hơn khoảng 4/3
+MAX_IMAGE_BYTES = 15 * 1024 * 1024  # tệp ảnh giải mã tối đa 15 MB
+MAX_BODY = 21 * 1024 * 1024         # payload JSON tối đa ~21 MB (base64 lớn hơn khoảng 4/3)
+MAX_IMAGE_DIM = 8192                # giới hạn chiều rộng/cao tránh cạn kiệt bộ nhớ khi giải mã
+MAX_IMAGE_PIXELS = 25_000_000       # giới hạn 25 triệu điểm ảnh (chặn decompression bomb)
+ALLOWED_MIME = {"image/jpeg", "image/jpg", "image/png", "image/webp"}
+ALLOWED_FORMATS = {"JPEG", "PNG", "WEBP"}
 STATIC = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml",
           ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp", ".woff2": "font/woff2",
           ".json": "application/json", ".txt": "text/plain; charset=utf-8"}
@@ -68,6 +77,19 @@ RESULTS = {
 
 class UserError(ValueError):
     """Lỗi do dữ liệu người dùng gửi lên; thông báo được hiển thị nguyên văn trên giao diện."""
+    status_code = 400
+
+
+class PayloadTooLargeError(UserError):
+    status_code = 413
+
+
+class UnsupportedMediaError(UserError):
+    status_code = 415
+
+
+def _python_cmd():
+    return r".venv\Scripts\python app.py" if os.name == "nt" else ".venv/bin/python app.py"
 
 
 # ----------------------------------------------------------------------------- dữ liệu
@@ -91,7 +113,7 @@ def load_model():
         import onnxruntime as ort
     except ImportError:
         raise SystemExit("Thiếu thư viện onnxruntime. Hãy chạy bằng môi trường ảo của dự án:\n"
-                         "  .venv/bin/python app.py\n"
+                         f"  {_python_cmd()}\n"
                          "hoặc cài thư viện:  pip install -r requirements.txt")
     if not ONNX_PATH.exists():
         raise SystemExit(f"Không tìm thấy tệp mô hình {ONNX_PATH.name}. Hãy chạy notebook để xuất lại tệp ONNX.")
@@ -152,12 +174,72 @@ def samples():
     return {"hint": hint, "items": [{"id": n, "label": n, "iou": EVAL_IOU.get(n)} for n in TEST]}
 
 
+def _decode_uploaded_image(raw_image):
+    """Giải mã và kiểm tra an toàn (định dạng, dung lượng, số điểm ảnh) cho ảnh tải lên."""
+    if not isinstance(raw_image, str) or not raw_image.strip():
+        raise UserError("Thiếu dữ liệu ảnh tải lên.")
+
+    if raw_image.startswith("data:"):
+        if "," not in raw_image:
+            raise UserError("Data URL của ảnh không hợp lệ.")
+        header, payload = raw_image.split(",", 1)
+        meta = header[5:].lower()
+        parts = [p.strip() for p in meta.split(";") if p.strip()]
+        mime = parts[0] if parts else ""
+        if "base64" not in parts[1:]:
+            raise UserError("Dữ liệu ảnh phải được mã hóa base64.")
+        if mime not in ALLOWED_MIME:
+            raise UnsupportedMediaError("Định dạng ảnh không được hỗ trợ. Chỉ chấp nhận JPG, PNG hoặc WebP.")
+    else:
+        payload = raw_image
+
+    payload_clean = "".join(payload.split())
+    if not payload_clean:
+        raise UserError("Tệp ảnh trống.")
+    if (len(payload_clean) * 3) // 4 - 2 > MAX_IMAGE_BYTES:
+        raise PayloadTooLargeError("Ảnh quá lớn. Hãy chọn ảnh dưới 15 MB.")
+
+    try:
+        img_bytes = base64.b64decode(payload_clean, validate=True)
+    except (binascii.Error, ValueError):
+        raise UserError("Không giải mã được dữ liệu ảnh base64.")
+
+    if not img_bytes:
+        raise UserError("Tệp ảnh trống.")
+    if len(img_bytes) > MAX_IMAGE_BYTES:
+        raise PayloadTooLargeError("Ảnh quá lớn. Hãy chọn ảnh dưới 15 MB.")
+
+    try:
+        with Image.open(io.BytesIO(img_bytes)) as im:
+            if im.format not in ALLOWED_FORMATS:
+                raise UnsupportedMediaError("Định dạng ảnh không được hỗ trợ. Chỉ chấp nhận JPG, PNG hoặc WebP.")
+            w, h = im.size
+            if w <= 0 or h <= 0:
+                raise UserError("Kích thước ảnh không hợp lệ.")
+            if w > MAX_IMAGE_DIM or h > MAX_IMAGE_DIM or (w * h) > MAX_IMAGE_PIXELS:
+                raise UserError(
+                    f"Kích thước ảnh ({w} × {h} px) vượt quá giới hạn cho phép "
+                    f"(tối đa {MAX_IMAGE_DIM} px mỗi cạnh và {MAX_IMAGE_PIXELS // 1_000_000} triệu điểm ảnh)."
+                )
+            im.load()
+            return to_rgb(im)
+    except UserError:
+        raise
+    except Image.DecompressionBombError:
+        raise UserError("Kích thước ảnh vượt quá giới hạn an toàn bộ nhớ.")
+    except (UnidentifiedImageError, OSError, ValueError):
+        raise UserError("Không đọc được tệp ảnh này. Hãy chọn ảnh JPG, PNG hoặc WebP hợp lệ.")
+
+
 def analyze(req):
     """Chạy mô hình cho một ảnh mẫu ({"sample": id}) hoặc ảnh tải lên ({"image": data URL})."""
     t0 = time.perf_counter()
     if not isinstance(req, dict):
         raise UserError("Yêu cầu không hợp lệ.")
-    sid = str(req["sample"]) if req.get("sample") else None
+    raw_sample = req.get("sample")
+    if raw_sample is not None and not isinstance(raw_sample, str):
+        raise UserError("Mã ảnh mẫu không hợp lệ.")
+    sid = raw_sample or None
     if sid:
         path = sample_path(sid)
         if path is None:
@@ -165,10 +247,10 @@ def analyze(req):
         with Image.open(path) as im:
             img, name = to_rgb(im), sid
     else:
-        raw = str(req.get("image", ""))
-        with Image.open(io.BytesIO(base64.b64decode(raw.split(",", 1)[-1]))) as im:
-            img = to_rgb(im)
-        name = str(req.get("name") or "Ảnh tải lên")[:80]
+        img = _decode_uploaded_image(req.get("image"))
+        raw_name = req.get("name")
+        clean_name = "".join(ch for ch in str(raw_name) if ch >= " ") if raw_name else ""
+        name = (clean_name.strip() or "Ảnh tải lên")[:80]
     img = limit_image_side(img, MAX_SIDE)
     x = preprocess(img)
     t1 = time.perf_counter()
@@ -266,15 +348,31 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if urlparse(self.path).path != "/api/predict":
             return self.send_json({"error": "Không tìm thấy."}, 404)
-        size = int(self.headers.get("Content-Length") or 0)
+        raw_len = self.headers.get("Content-Length")
+        if raw_len is None:
+            return self.send_json({"error": "Thiếu header Content-Length."}, 400)
+        try:
+            size = int(raw_len)
+        except ValueError:
+            return self.send_json({"error": "Giá trị Content-Length không hợp lệ."}, 400)
+        if size <= 0:
+            return self.send_json({"error": "Nội dung yêu cầu trống hoặc không hợp lệ."}, 400)
         if size > MAX_BODY:
             return self.send_json({"error": "Ảnh quá lớn. Hãy chọn ảnh dưới 15 MB."}, 413)
         try:
-            self.send_json(analyze(json.loads(self.rfile.read(size) or b"{}")))
+            raw_body = self.rfile.read(size)
+            if len(raw_body) != size:
+                return self.send_json({"error": "Dữ liệu gửi lên không đầy đủ."}, 400)
+            req = json.loads(raw_body.decode("utf-8"))
+            self.send_json(analyze(req))
         except UserError as e:
-            self.send_json({"error": str(e)}, 400)
-        except (UnidentifiedImageError, ValueError, OSError):     # base64 hỏng, không phải ảnh, JSON sai
+            self.send_json({"error": str(e)}, e.status_code)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self.send_json({"error": "Dữ liệu JSON không hợp lệ."}, 400)
+        except (UnidentifiedImageError, Image.DecompressionBombError, ValueError, OSError):
             self.send_json({"error": "Không đọc được tệp này. Hãy chọn ảnh JPG, PNG hoặc WebP."}, 400)
+        except Exception:
+            self.send_json({"error": "Lỗi máy chủ khi xử lý ảnh."}, 500)
 
 
 def main():
@@ -295,7 +393,7 @@ def main():
     try:
         server = ThreadingHTTPServer((args.host, args.port), Handler)
     except OSError as e:
-        raise SystemExit(f"Không mở được cổng {args.port} ({e}). Hãy thử: .venv/bin/python app.py --port 8080")
+        raise SystemExit(f"Không mở được cổng {args.port} ({e}). Hãy thử: {_python_cmd()} --port 8080")
     url = f"http://{'127.0.0.1' if args.host in ('0.0.0.0', '') else args.host}:{args.port}"
     print(f"Ứng dụng đang chạy tại {url}  (nhấn Ctrl+C để dừng)")
     if not args.no_browser:
